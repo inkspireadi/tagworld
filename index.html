@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TAGWORLD — Label the Planet</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.css"/>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/MarkerCluster.Default.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.markercluster/1.5.3/leaflet.markercluster.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.heat/0.2.0/leaflet-heat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Space+Mono:wght@400;700&family=Permanent+Marker&display=swap" rel="stylesheet">
+<style>
+:root{
+  --blk:#0a0a0a;--wht:#f5f0e8;--yel:#FFE135;--red:#FF2D55;
+  --cyn:#00F5D4;--pur:#BF5FFF;--org:#FF6B35;--grn:#39FF14;
+  --pnk:#FF69B4;--blu:#4DFFFF;--bd:3px solid var(--blk);--sh:4px 4px 0 var(--blk);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Space Mono',monospace;background:var(--blk);overflow:hidden;width:100vw;height:100vh}
+#map{width:100vw;height:100vh}
+
+/* ── LOADING SCREEN ── */
+#loading{
+  position:fixed;inset:0;background:var(--blk);z-index:99999;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px
+}
+#loading h1{font-family:'Black Han Sans',sans-serif;font-size:42px;color:var(--yel);letter-spacing:-2px}
+#loading p{font-family:'Space Mono',monospace;font-size:12px;color:var(--cyn);text-transform:uppercase;letter-spacing:2px}
+.spinner{width:40px;height:40px;border:4px solid var(--yel);border-top-color:transparent;border-radius:50%;animation:spin .7s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#load-status{font-size:10px;color:rgba(255,255,255,.5);font-family:'Space Mono',monospace}
+
+/* ── ONLINE BADGE ── */
+#online-badge{
+  position:fixed;top:12px;left:12px;z-index:1001;
+  background:var(--blk);border:2px solid var(--grn);padding:5px 10px;
+  font-family:'Space Mono',monospace;font-size:10px;font-weight:700;color:var(--grn);
+  display:flex;align-items:center;gap:6px
+}
+.pulse{width:8px;height:8px;border-radius:50%;background:var(--grn);animation:pulse 1.5s infinite}
+@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(1.3)}}
+#online-badge.offline{border-color:var(--red);color:var(--red)}
+#online-badge.offline .pulse{background:var(--red)}
+
+/* ── TOOLBAR ── */
+#toolbar{
+  position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:1000;
+  display:flex;align-items:center;gap:7px;background:var(--yel);border:var(--bd);
+  box-shadow:var(--sh);padding:7px 12px;flex-wrap:wrap;max-width:calc(100vw - 240px)
+}
+#site-title{font-family:'Black Han Sans',sans-serif;font-size:20px;color:var(--blk);white-space:nowrap}
+.tdiv{width:3px;height:28px;background:var(--blk);flex-shrink:0}
+.mode-btn{
+  font-family:'Space Mono',monospace;font-size:11px;font-weight:700;padding:5px 9px;
+  border:var(--bd);background:var(--wht);cursor:pointer;transition:all .1s;
+  white-space:nowrap;box-shadow:2px 2px 0 var(--blk);text-transform:uppercase
+}
+.mode-btn:hover{transform:translate(-1px,-1px);box-shadow:3px 3px 0 var(--blk)}
+.mode-btn.active{background:var(--blk);color:var(--yel);transform:translate(2px,2px);box-shadow:none}
+.csw{width:22px;height:22px;border:var(--bd);cursor:pointer;transition:transform .1s;flex-shrink:0}
+.csw:hover{transform:scale(1.2)}
+.csw.sel{outline:3px solid var(--blk);outline-offset:2px}
+.cat-btn{
+  font-family:'Space Mono',monospace;font-size:9px;font-weight:700;padding:3px 6px;
+  border:2px solid var(--blk);background:var(--wht);cursor:pointer;text-transform:uppercase;transition:all .1s
+}
+.cat-btn:hover{background:var(--blk);color:var(--wht)}
+.cat-btn.active{background:var(--blk);color:var(--yel)}
+
+/* ── SEARCH ── */
+#search-bar{position:fixed;top:12px;right:12px;z-index:1000;display:flex}
+#search-input{
+  font-family:'Space Mono',monospace;font-size:11px;font-weight:700;
+  padding:7px 9px;border:var(--bd);background:var(--wht);width:160px;outline:none
+}
+#search-input:focus{background:var(--yel)}
+#search-btn{
+  font-family:'Black Han Sans',sans-serif;font-size:14px;padding:7px 11px;
+  border:var(--bd);border-left:none;background:var(--cyn);cursor:pointer
+}
+#search-btn:hover{background:var(--grn)}
+
+/* ── LEFT: legend ── */
+#legend{
+  position:fixed;left:12px;top:50%;transform:translateY(-50%);z-index:1000;
+  background:var(--blk);border:var(--bd);border-color:var(--wht);
+  padding:8px 8px 6px;min-width:118px
+}
+#legend-title{font-family:'Black Han Sans',sans-serif;color:var(--yel);font-size:11px;margin-bottom:5px;letter-spacing:1px;text-align:center}
+.leg-row{display:flex;align-items:center;gap:6px;cursor:pointer;padding:3px 4px;transition:background .1s}
+.leg-row:hover{background:rgba(255,255,255,.08)}
+.leg-row.off{opacity:.25}
+.leg-dot{width:10px;height:10px;border:2px solid var(--wht);flex-shrink:0}
+.leg-lbl{font-size:9px;color:var(--wht);font-weight:700;text-transform:uppercase;letter-spacing:.3px}
+
+/* ── RIGHT: tile selector ── */
+#tile-box{
+  position:fixed;right:12px;top:50%;transform:translateY(-50%);z-index:1000;
+  background:var(--blk);border:var(--bd);border-color:var(--wht);
+  padding:8px 8px 6px;display:flex;flex-direction:column;gap:3px
+}
+#tile-title{font-size:9px;font-weight:700;color:var(--cyn);text-transform:uppercase;letter-spacing:1px;margin-bottom:2px;text-align:center}
+.tile-btn{
+  font-family:'Space Mono',monospace;font-size:9px;font-weight:700;
+  padding:4px 7px;border:2px solid var(--wht);background:transparent;
+  color:var(--wht);cursor:pointer;text-transform:uppercase;transition:all .1s;white-space:nowrap
+}
+.tile-btn:hover{background:var(--wht);color:var(--blk)}
+.tile-btn.active{background:var(--yel);color:var(--blk);border-color:var(--yel)}
+
+/* ── BOTTOM LEFT ── */
+#bottom-left{position:fixed;bottom:14px;left:12px;z-index:1000;display:flex;flex-direction:column;gap:5px}
+#counter{background:var(--blk);color:var(--yel);border:3px solid var(--yel);padding:6px 12px;font-size:11px;font-weight:700;white-space:nowrap}
+#score-badge{background:var(--pur);color:var(--wht);border:var(--bd);padding:5px 9px;font-size:9px;font-weight:700;cursor:pointer;text-transform:uppercase;box-shadow:var(--sh)}
+#score-badge:hover{background:var(--pnk)}
+
+/* ── BOTTOM CENTER ── */
+#bottom-center{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:1000;display:flex;gap:5px;align-items:center}
+.bot-btn{
+  font-family:'Space Mono',monospace;font-size:10px;font-weight:700;padding:6px 11px;
+  border:var(--bd);background:var(--wht);cursor:pointer;box-shadow:var(--sh);text-transform:uppercase;white-space:nowrap
+}
+.bot-btn:hover{background:var(--org)}
+.bot-btn.on{background:var(--org);color:var(--blk);box-shadow:none;transform:translate(2px,2px)}
+
+/* ── ACTIVITY FEED bottom-right ── */
+#activity-panel{position:fixed;bottom:14px;right:12px;z-index:1000;width:255px}
+#activity-header{
+  display:flex;justify-content:space-between;align-items:center;
+  background:var(--blk);border:2px solid var(--cyn);border-bottom:none;padding:4px 9px
+}
+#activity-title{font-size:10px;font-weight:700;color:var(--cyn);text-transform:uppercase;letter-spacing:1px}
+#activity-toggle{background:none;border:none;color:var(--cyn);cursor:pointer;font-size:12px;font-family:'Space Mono',monospace;font-weight:700;padding:0}
+#activity-list{display:flex;flex-direction:column;gap:2px;background:rgba(10,10,10,.96);border:2px solid var(--cyn);padding:4px;max-height:120px;overflow:hidden}
+.act-item{color:var(--wht);border-bottom:1px solid rgba(0,245,212,.2);padding:4px 5px;font-size:10px;line-height:1.4;animation:slideIn .3s ease}
+@keyframes slideIn{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:translateX(0)}}
+
+/* ── DROP FORM ── */
+#drop-form{position:fixed;z-index:2000;background:var(--wht);border:var(--bd);box-shadow:6px 6px 0 var(--blk);padding:14px;width:270px;display:none}
+#drop-form h3{font-family:'Black Han Sans',sans-serif;font-size:16px;margin-bottom:9px;border-bottom:3px solid var(--blk);padding-bottom:6px}
+#drop-form input[type=text]{width:100%;font-family:'Space Mono',monospace;font-size:11px;padding:6px;border:var(--bd);background:var(--wht);outline:none;margin-bottom:8px}
+#drop-form input[type=text]:focus{background:#fffde0}
+.flbl{font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1px;margin-bottom:3px;display:block}
+.emoji-grid{display:flex;flex-wrap:wrap;gap:3px;margin-bottom:8px}
+.eopt{font-size:16px;cursor:pointer;padding:2px;border:2px solid transparent;transition:transform .1s;border-radius:2px}
+.eopt:hover{transform:scale(1.3)}
+.eopt.sel{border-color:var(--blk);background:var(--yel)}
+.form-row{display:flex;gap:5px;margin-bottom:8px}
+.fsw{width:21px;height:21px;border:2px solid transparent;cursor:pointer;flex-shrink:0}
+.fsw.sel{outline:3px solid var(--blk);outline-offset:1px}
+#submit-btn{font-family:'Black Han Sans',sans-serif;font-size:14px;width:100%;padding:8px;background:var(--yel);border:var(--bd);cursor:pointer;box-shadow:3px 3px 0 var(--blk);text-transform:uppercase;letter-spacing:1px;transition:all .1s}
+#submit-btn:hover{background:var(--grn);transform:translate(-1px,-1px);box-shadow:4px 4px 0 var(--blk)}
+#submit-btn:active{transform:translate(3px,3px);box-shadow:none}
+#submit-btn:disabled{opacity:.5;cursor:not-allowed;transform:none;box-shadow:3px 3px 0 var(--blk)}
+#cancel-btn{font-family:'Space Mono',monospace;font-size:9px;width:100%;padding:5px;background:transparent;border:2px solid var(--blk);cursor:pointer;margin-top:4px;text-transform:uppercase}
+#cancel-btn:hover{background:var(--red);color:var(--wht)}
+
+/* ── LEADERBOARD ── */
+#leaderboard{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:3000;background:var(--wht);border:var(--bd);box-shadow:8px 8px 0 var(--blk);padding:18px;width:320px;max-height:65vh;overflow-y:auto;display:none}
+#leaderboard h2{font-family:'Black Han Sans',sans-serif;font-size:20px;margin-bottom:10px;border-bottom:3px solid var(--blk);padding-bottom:6px}
+.lb-row{display:flex;align-items:center;gap:9px;padding:7px 0;border-bottom:1px dashed #ccc;font-size:11px}
+.lb-rank{font-family:'Black Han Sans',sans-serif;font-size:17px;width:26px;flex-shrink:0}
+.lb-text{flex:1;font-weight:700}
+.lb-votes{background:var(--yel);border:2px solid var(--blk);padding:2px 7px;font-weight:700;font-size:10px}
+#lb-close{font-family:'Black Han Sans',sans-serif;font-size:14px;width:100%;padding:9px;background:var(--blk);color:var(--yel);border:none;cursor:pointer;margin-top:10px;text-transform:uppercase}
+
+/* ── TRIVIA ── */
+#trivia-panel{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:3000;background:var(--blk);border:3px solid var(--yel);box-shadow:8px 8px 0 var(--yel);padding:20px;width:350px;display:none}
+#trivia-panel h2{font-family:'Black Han Sans',sans-serif;font-size:19px;color:var(--yel);margin-bottom:3px}
+#trivia-q{font-size:12px;color:var(--wht);margin:9px 0 13px;line-height:1.6}
+.tri-opt{font-family:'Space Mono',monospace;font-size:10px;font-weight:700;width:100%;padding:7px 11px;border:2px solid var(--yel);background:transparent;color:var(--wht);cursor:pointer;margin-bottom:5px;text-align:left;transition:all .1s}
+.tri-opt:hover{background:var(--yel);color:var(--blk)}
+.tri-opt.correct{background:var(--grn);color:var(--blk);border-color:var(--grn)}
+.tri-opt.wrong{background:var(--red);color:var(--wht);border-color:var(--red)}
+#trivia-result{font-size:11px;color:var(--cyn);margin-top:7px;font-weight:700;min-height:17px}
+#trivia-close{font-family:'Black Han Sans',sans-serif;font-size:12px;width:100%;padding:7px;background:var(--yel);color:var(--blk);border:none;cursor:pointer;margin-top:9px;text-transform:uppercase}
+
+/* ── MOOD POLL ── */
+#mood-poll{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:3000;background:var(--wht);border:var(--bd);box-shadow:var(--sh);padding:18px;width:290px;display:none}
+#mood-poll h3{font-family:'Black Han Sans',sans-serif;font-size:17px;margin-bottom:8px;border-bottom:3px solid var(--blk);padding-bottom:5px}
+.mood-opt{font-family:'Space Mono',monospace;font-size:11px;font-weight:700;width:100%;padding:7px;border:var(--bd);background:var(--wht);cursor:pointer;margin-bottom:5px;text-align:left;transition:all .1s}
+.mood-opt:hover{background:var(--yel)}
+#poll-result{font-size:10px;font-weight:700;margin-top:7px;min-height:16px;line-height:1.8}
+#poll-close{font-size:10px;width:100%;padding:5px;background:transparent;border:2px solid var(--blk);cursor:pointer;font-family:'Space Mono',monospace;font-weight:700;text-transform:uppercase;margin-top:6px}
+#poll-close:hover{background:var(--red);color:var(--wht)}
+
+/* ── OVERLAYS ── */
+#tflash{position:fixed;inset:0;background:var(--yel);z-index:9999;opacity:0;pointer-events:none;transition:opacity .2s}
+#ovbg{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2500;display:none}
+
+/* ── TOAST & HINT ── */
+#toast{position:fixed;top:76px;left:50%;transform:translateX(-50%);z-index:9000;background:var(--blk);color:var(--yel);border:3px solid var(--yel);padding:8px 16px;font-family:'Space Mono',monospace;font-size:11px;font-weight:700;pointer-events:none;opacity:0;transition:opacity .25s;text-transform:uppercase;white-space:nowrap}
+#toast.show{opacity:1}
+#mode-hint{position:fixed;top:76px;left:50%;transform:translateX(-50%);z-index:800;background:var(--cyn);border:var(--bd);box-shadow:var(--sh);padding:4px 13px;font-family:'Space Mono',monospace;font-size:10px;font-weight:700;text-transform:uppercase;pointer-events:none;white-space:nowrap}
+
+/* ── MARKERS ── */
+.custom-label{font-family:'Permanent Marker',cursive;font-size:12px;padding:4px 8px;border:3px solid #000;box-shadow:3px 3px 0 rgba(0,0,0,.8);white-space:nowrap;cursor:pointer;max-width:165px;overflow:hidden;text-overflow:ellipsis;transform:rotate(-1.5deg);line-height:1.3;border-radius:2px}
+.custom-pin{width:32px;height:32px;border:3px solid #000;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:3px 3px 0 rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;cursor:pointer}
+.pin-emoji{transform:rotate(45deg);font-size:14px}
+.gold-glow{filter:drop-shadow(0 0 8px gold)!important}
+.new-pin{animation:popIn .4s cubic-bezier(.175,.885,.32,1.275)}
+@keyframes popIn{from{transform:scale(0) rotate(-45deg)}to{transform:scale(1) rotate(-45deg)}}
+.new-label{animation:popInLabel .4s cubic-bezier(.175,.885,.32,1.275)}
+@keyframes popInLabel{from{transform:scale(0) rotate(-1.5deg)}to{transform:scale(1) rotate(-1.5deg)}}
+
+/* popups */
+.leaflet-popup-content-wrapper{background:var(--wht);border:3px solid var(--blk);border-radius:0;box-shadow:5px 5px 0 var(--blk);font-family:'Space Mono',monospace;padding:0}
+.leaflet-popup-content{margin:0;padding:12px;min-width:185px}
+.leaflet-popup-tip-container{display:none}
+.leaflet-popup-close-button{font-family:'Black Han Sans',sans-serif;font-size:16px;color:var(--blk)!important;top:5px!important;right:6px!important}
+.pop-h4{font-family:'Permanent Marker',cursive;font-size:14px;margin-bottom:5px;border-bottom:2px solid var(--blk);padding-bottom:4px}
+.pop-meta{font-size:9px;color:#555;margin-bottom:7px}
+.pop-acts{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+.vote-btn,.flag-btn,.share-btn{font-family:'Space Mono',monospace;font-size:9px;padding:4px 8px;border:2px solid var(--blk);cursor:pointer;font-weight:700}
+.vote-btn{background:var(--yel)}.vote-btn:hover{background:var(--grn)}
+.flag-btn{background:var(--wht)}.flag-btn:hover{background:var(--red);color:var(--wht)}
+.share-btn{background:var(--cyn)}.share-btn:hover{background:var(--blu)}
+
+/* clusters */
+.marker-cluster-small{background-color:rgba(255,225,53,.7)!important}
+.marker-cluster-small div{background-color:rgba(255,225,53,.9)!important;color:#000!important;font-family:'Black Han Sans',sans-serif!important}
+.marker-cluster-medium{background-color:rgba(255,107,53,.7)!important}
+.marker-cluster-medium div{background-color:rgba(255,107,53,.9)!important;color:#fff!important;font-family:'Black Han Sans',sans-serif!important}
+.marker-cluster-large{background-color:rgba(255,45,85,.7)!important}
+.marker-cluster-large div{background-color:rgba(255,45,85,.9)!important;color:#fff!important;font-family:'Black Han Sans',sans-serif!important}
+
+.draw-dot{position:fixed;width:10px;height:10px;border-radius:50%;background:var(--cyn);border:2px solid #000;pointer-events:none;z-index:5000;transform:translate(-50%,-50%);display:none}
+body.mode-pin #map{cursor:crosshair}
+body.mode-label #map{cursor:text}
+body.mode-area #map{cursor:cell}
+body.mode-browse #map{cursor:default}
+</style>
+</head>
+<body class="mode-browse">
+
+<!-- LOADING -->
+<div id="loading">
+  <h1>🌍 TAGWORLD</h1>
+  <div class="spinner"></div>
+  <p>Connecting to the planet...</p>
+  <div id="load-status">Initialising Supabase...</div>
+</div>
+
+<div id="map"></div>
+<div class="draw-dot" id="draw-dot"></div>
+<div id="tflash"></div>
+<div id="ovbg"></div>
+
+<!-- ONLINE BADGE -->
+<div id="online-badge">
+  <div class="pulse"></div>
+  <span id="online-text">LIVE</span>
+</div>
+
+<!-- TOOLBAR -->
+<div id="toolbar">
+  <span id="site-title">🌍 TAGWORLD</span>
+  <div class="tdiv"></div>
+  <button class="mode-btn" id="btn-browse" onclick="setMode('browse')">👁 Browse</button>
+  <button class="mode-btn" id="btn-pin"    onclick="setMode('pin')">📍 Drop Pin</button>
+  <button class="mode-btn" id="btn-label"  onclick="setMode('label')">✏️ Label</button>
+  <button class="mode-btn" id="btn-area"   onclick="setMode('area')">🖊️ Area</button>
+  <div class="tdiv"></div>
+  <div style="display:flex;gap:4px;align-items:center">
+    <div class="csw sel" style="background:#FFE135" data-c="#FFE135" onclick="pickColor(this)"></div>
+    <div class="csw"     style="background:#FF2D55" data-c="#FF2D55" onclick="pickColor(this)"></div>
+    <div class="csw"     style="background:#00F5D4" data-c="#00F5D4" onclick="pickColor(this)"></div>
+    <div class="csw"     style="background:#BF5FFF" data-c="#BF5FFF" onclick="pickColor(this)"></div>
+    <div class="csw"     style="background:#FF6B35" data-c="#FF6B35" onclick="pickColor(this)"></div>
+    <div class="csw"     style="background:#39FF14" data-c="#39FF14" onclick="pickColor(this)"></div>
+    <div class="csw"     style="background:#FF69B4" data-c="#FF69B4" onclick="pickColor(this)"></div>
+    <div class="csw"     style="background:#4DFFFF" data-c="#4DFFFF" onclick="pickColor(this)"></div>
+  </div>
+  <div class="tdiv"></div>
+  <div style="display:flex;gap:3px;flex-wrap:wrap">
+    <button class="cat-btn active" data-cat="vibes"    onclick="pickCat(this)">🌈 Vibes</button>
+    <button class="cat-btn"        data-cat="food"     onclick="pickCat(this)">🍜 Food</button>
+    <button class="cat-btn"        data-cat="warning"  onclick="pickCat(this)">⚠️ Warn</button>
+    <button class="cat-btn"        data-cat="nightlife"onclick="pickCat(this)">🌙 Night</button>
+    <button class="cat-btn"        data-cat="history"  onclick="pickCat(this)">🏛 History</button>
+    <button class="cat-btn"        data-cat="chaos"    onclick="pickCat(this)">🔥 Chaos</button>
+  </div>
+</div>
+
+<!-- SEARCH -->
+<div id="search-bar">
+  <input type="text" id="search-input" placeholder="Fly to a city..." onkeypress="if(event.key==='Enter')doSearch()"/>
+  <button id="search-btn" onclick="doSearch()">→</button>
+</div>
+
+<!-- LEFT: filter legend -->
+<div id="legend">
+  <div id="legend-title">FILTER</div>
+  <div class="leg-row" data-cat="vibes"    onclick="toggleFilter(this)"><div class="leg-dot" style="background:#BF5FFF"></div><span class="leg-lbl">🌈 Vibes</span></div>
+  <div class="leg-row" data-cat="food"     onclick="toggleFilter(this)"><div class="leg-dot" style="background:#FF6B35"></div><span class="leg-lbl">🍜 Food</span></div>
+  <div class="leg-row" data-cat="warning"  onclick="toggleFilter(this)"><div class="leg-dot" style="background:#FF2D55"></div><span class="leg-lbl">⚠️ Warn</span></div>
+  <div class="leg-row" data-cat="nightlife"onclick="toggleFilter(this)"><div class="leg-dot" style="background:#4DFFFF"></div><span class="leg-lbl">🌙 Night</span></div>
+  <div class="leg-row" data-cat="history"  onclick="toggleFilter(this)"><div class="leg-dot" style="background:#FFE135"></div><span class="leg-lbl">🏛 History</span></div>
+  <div class="leg-row" data-cat="chaos"    onclick="toggleFilter(this)"><div class="leg-dot" style="background:#39FF14"></div><span class="leg-lbl">🔥 Chaos</span></div>
+</div>
+
+<!-- RIGHT: tile selector -->
+<div id="tile-box">
+  <div id="tile-title">🗺️ STYLE</div>
+  <button class="tile-btn active" onclick="setTile('dark',this)">🌑 Dark</button>
+  <button class="tile-btn" onclick="setTile('light',this)">🌕 Light</button>
+  <button class="tile-btn" onclick="setTile('satellite',this)">🛰️ Satellite</button>
+  <button class="tile-btn" onclick="setTile('topo',this)">⛰️ Topo</button>
+  <button class="tile-btn" onclick="setTile('watercolor',this)">🎨 Artsy</button>
+</div>
+
+<!-- BOTTOM LEFT -->
+<div id="bottom-left">
+  <div id="counter">📌 <span id="pin-count">0</span> tags on the map</div>
+  <button id="score-badge" onclick="openLeaderboard()">🏆 Leaderboard · 0 pts</button>
+</div>
+
+<!-- BOTTOM CENTER -->
+<div id="bottom-center">
+  <button class="bot-btn" id="heat-btn" onclick="toggleHeat()">🔥 Heatmap OFF</button>
+  <button class="bot-btn" onclick="mysteryTeleport()">🎲 Surprise Me!</button>
+  <button class="bot-btn" onclick="openTrivia()">🧠 Geo Quiz</button>
+  <button class="bot-btn" onclick="openMoodPoll()">📊 Vibe Check</button>
+</div>
+
+<!-- ACTIVITY FEED -->
+<div id="activity-panel">
+  <div id="activity-header">
+    <span id="activity-title">🛰 Live Activity</span>
+    <button id="activity-toggle" onclick="toggleFeed()">▼</button>
+  </div>
+  <div id="activity-list"></div>
+</div>
+
+<!-- DROP FORM -->
+<div id="drop-form">
+  <h3 id="form-title">📍 Drop a Pin</h3>
+  <label class="flbl">Label (max 60 chars)</label>
+  <input type="text" id="form-text" maxlength="60" placeholder="Describe this place..."/>
+  <label class="flbl">Emoji</label>
+  <div class="emoji-grid" id="emoji-grid"></div>
+  <label class="flbl">Color</label>
+  <div class="form-row" id="form-colors"></div>
+  <button id="submit-btn" onclick="submitDrop()">Drop it like it's hot 🎯</button>
+  <button id="cancel-btn" onclick="cancelDrop()">Nah, cancel</button>
+</div>
+
+<!-- LEADERBOARD -->
+<div id="leaderboard">
+  <h2>🏆 Top Tags Worldwide</h2>
+  <div id="lb-body"></div>
+  <button id="lb-close" onclick="closeOverlay()">Close</button>
+</div>
+
+<!-- TRIVIA -->
+<div id="trivia-panel">
+  <h2>🧠 GEO QUIZ</h2>
+  <div id="trivia-q"></div>
+  <div id="trivia-opts"></div>
+  <div id="trivia-result"></div>
+  <button id="trivia-close" onclick="closeOverlay()">Done · <span id="trivia-pts">0</span> pts earned</button>
+</div>
+
+<!-- MOOD POLL -->
+<div id="mood-poll">
+  <h3>📊 Global Vibe Check</h3>
+  <div style="font-size:11px;margin:6px 0 10px;font-weight:700">What's the current world energy?</div>
+  <button class="mood-opt" onclick="voteMood(this,'🔥 Pure Chaos')">🔥 Pure Chaos</button>
+  <button class="mood-opt" onclick="voteMood(this,'😴 Sleepy Sunday')">😴 Sleepy Sunday</button>
+  <button class="mood-opt" onclick="voteMood(this,'🎉 Party Mode')">🎉 Party Mode</button>
+  <button class="mood-opt" onclick="voteMood(this,'🤔 Existential Dread')">🤔 Existential Dread</button>
+  <button class="mood-opt" onclick="voteMood(this,'🌈 Oddly Optimistic')">🌈 Oddly Optimistic</button>
+  <div id="poll-result"></div>
+  <button id="poll-close" onclick="closeOverlay()">Close</button>
+</div>
+
+<div id="toast"></div>
+<div id="mode-hint">👁 Browse mode — click a pin to explore</div>
+
+<script>
+// ══════════════════════════════════════════════════
+//  SUPABASE INIT
+// ══════════════════════════════════════════════════
+const SUPABASE_URL = 'https://ptzcsrvqvaabtfndvocm.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_uMUEVnIL_eL-VOyjAYtZbQ_hdHxGYgB';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+// ══════════════════════════════════════════════════
+//  MAP INIT
+// ══════════════════════════════════════════════════
+const map = L.map('map',{center:[20,0],zoom:3,zoomControl:false,minZoom:2,maxZoom:18});
+L.control.zoom({position:'topleft'}).addTo(map);
+
+const TILES = {
+  dark:       'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+  light:      'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+  satellite:  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  topo:       'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+  watercolor: 'https://tiles.stadiamaps.com/tiles/stamen_watercolor/{z}/{x}/{y}.jpg'
+};
+let curTile = L.tileLayer(TILES.dark,{attribution:'©OSM ©CartoDB',subdomains:'abcd',maxZoom:19}).addTo(map);
+
+function setTile(n,btn){
+  map.removeLayer(curTile);
+  curTile = L.tileLayer(TILES[n],{attribution:'©OpenStreetMap',subdomains:'abcd',maxZoom:19}).addTo(map);
+  document.querySelectorAll('.tile-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  toast('🗺️ Switched to '+btn.textContent.trim());
+}
+
+const cluster = L.markerClusterGroup({maxClusterRadius:60,spiderfyOnMaxZoom:true,showCoverageOnHover:false});
+map.addLayer(cluster);
+
+// ══════════════════════════════════════════════════
+//  STATE
+// ══════════════════════════════════════════════════
+let mode='browse', selColor='#FFE135', selCat='vibes', selEmoji='📍';
+let pendingLL=null, heatOn=false, heatLyr=null;
+let hiddenCats=new Set(), drawPts=[], drawing=false, drawLine=null, drawDots=[];
+let rateQ=[], score=0, feedOpen=true;
+// Map of id -> {marker, data}
+const pinMap = {};
+
+const EMOJIS=['📍','✨','🍜','🍕','🍺','🌮','⚠️','🔥','💀','🌙','🏛','🎭','🎵','💎','🏖️','🌿','🦁','🐉','💣','🎪'];
+const COLORS=['#FFE135','#FF2D55','#00F5D4','#BF5FFF','#FF6B35','#39FF14','#FF69B4','#4DFFFF'];
+const BANNED=['spam','xxx'];
+
+// ══════════════════════════════════════════════════
+//  FORM BUILD
+// ══════════════════════════════════════════════════
+(()=>{
+  const eg=document.getElementById('emoji-grid');
+  EMOJIS.forEach(e=>{
+    const d=document.createElement('div');
+    d.className='eopt'+(e==='📍'?' sel':'');d.textContent=e;
+    d.onclick=()=>{document.querySelectorAll('.eopt').forEach(x=>x.classList.remove('sel'));d.classList.add('sel');selEmoji=e};
+    eg.appendChild(d);
+  });
+  const fc=document.getElementById('form-colors');
+  COLORS.forEach((c,i)=>{
+    const d=document.createElement('div');
+    d.className='fsw'+(i===0?' sel':'');d.style.background=c;
+    d.onclick=()=>{document.querySelectorAll('.fsw').forEach(x=>x.classList.remove('sel'));d.classList.add('sel');selColor=c};
+    fc.appendChild(d);
+  });
+})();
+
+// ══════════════════════════════════════════════════
+//  MODES
+// ══════════════════════════════════════════════════
+const HINTS={
+  browse:'👁 Browse — click a pin to explore',
+  pin:   '📍 Pin mode — click map to drop a pin',
+  label: '✏️ Label mode — click map to place text',
+  area:  '🖊️ Area mode — click vertices · double-click to close'
+};
+function setMode(m){
+  mode=m; document.body.className='mode-'+m;
+  document.querySelectorAll('.mode-btn').forEach(b=>b.classList.remove('active'));
+  document.getElementById('btn-'+m).classList.add('active');
+  document.getElementById('mode-hint').textContent=HINTS[m];
+  cancelDrop(); if(m!=='area') finishDrawing(false);
+}
+function pickColor(el){document.querySelectorAll('.csw').forEach(s=>s.classList.remove('sel'));el.classList.add('sel');selColor=el.dataset.c;}
+function pickCat(el){document.querySelectorAll('.cat-btn').forEach(b=>b.classList.remove('active'));el.classList.add('active');selCat=el.dataset.cat;}
+
+// ══════════════════════════════════════════════════
+//  MAP EVENTS
+// ══════════════════════════════════════════════════
+map.on('click',e=>{
+  if(mode==='browse') return;
+  if(mode==='area'){addDrawPt(e.latlng);return;}
+  openForm(e.latlng,e.containerPoint);
+});
+map.on('dblclick',e=>{if(mode==='area'){finishDrawing(true);L.DomEvent.stop(e);}});
+document.addEventListener('mousemove',e=>{
+  const d=document.getElementById('draw-dot');
+  if(mode==='area'){d.style.display='block';d.style.left=e.clientX+'px';d.style.top=e.clientY+'px';}
+  else d.style.display='none';
+});
+
+// ══════════════════════════════════════════════════
+//  DROP FORM
+// ══════════════════════════════════════════════════
+function openForm(ll,pt){
+  pendingLL=ll;
+  document.getElementById('form-title').textContent=mode==='pin'?'📍 Drop a Pin':'✏️ Add a Label';
+  document.getElementById('submit-btn').textContent=mode==='pin'?"Drop it like it's hot 🎯":"Slap that label 🖊️";
+  document.getElementById('form-text').value='';
+  const f=document.getElementById('drop-form');
+  let x=Math.max(10,Math.min(pt.x+20,window.innerWidth-280));
+  let y=Math.max(80,Math.min(pt.y-80,window.innerHeight-330));
+  f.style.left=x+'px'; f.style.top=y+'px'; f.style.display='block';
+  document.getElementById('form-text').focus();
+  map.dragging.disable();
+}
+function cancelDrop(){
+  document.getElementById('drop-form').style.display='none';
+  pendingLL=null; map.dragging.enable();
+}
+
+async function submitDrop(){
+  const text=document.getElementById('form-text').value.trim();
+  if(!text){toast('Type something first!');return;}
+  if(isBanned(text)){toast('⚠️ Watch your language!');return;}
+  if(!checkRate()){toast('⚡ Max 5 drops/minute!');return;}
+
+  const btn=document.getElementById('submit-btn');
+  btn.disabled=true; btn.textContent='Saving... ⏳';
+
+  const record={
+    id: uid(),
+    type: mode==='label'?'label':'marker',
+    lat: pendingLL.lat,
+    lng: pendingLL.lng,
+    text, color:selColor, cat:selCat, emoji:selEmoji,
+    votes:0, flags:0, ts:Date.now()
+  };
+
+  const {error} = await sb.from('annotations').insert(record);
+  btn.disabled=false;
+  btn.textContent=mode==='pin'?"Drop it like it's hot 🎯":"Slap that label 🖊️";
+
+  if(error){
+    toast('❌ Save failed: '+error.message);
+    console.error(error);
+    return;
+  }
+  cancelDrop();
+  toast('Tagged! Everyone can see it now 🌍');
+  bumpScore(5);
+}
+
+// ══════════════════════════════════════════════════
+//  RENDER A PIN (local, from DB or realtime)
+// ══════════════════════════════════════════════════
+function renderPin(a, isNew=false){
+  if(hiddenCats.has(a.cat)) return;
+  if(pinMap[a.id]) return; // already on map
+
+  let marker;
+  if(a.type==='marker'){
+    const el=document.createElement('div');
+    el.className='custom-pin'+(isNew?' new-pin':'');
+    el.style.background=a.color;
+    el.innerHTML=`<span class="pin-emoji">${a.emoji}</span>`;
+    marker=L.marker([a.lat,a.lng],{icon:L.divIcon({html:el,className:'',iconSize:[32,32],iconAnchor:[10,32]})});
+  } else {
+    const el=document.createElement('div');
+    el.className='custom-label'+(isNew?' new-label':'');
+    el.style.background=a.color; el.style.color=contrast(a.color);
+    el.textContent=`${a.emoji} ${a.text}`;
+    marker=L.marker([a.lat,a.lng],{icon:L.divIcon({html:el,className:'',iconSize:[null,null],iconAnchor:[0,0]})});
+  }
+  if(a.votes>=5) setTimeout(()=>{const el=marker.getElement();if(el)el.classList.add('gold-glow');},200);
+  marker.bindPopup(makePopup(a),{maxWidth:255});
+  cluster.addLayer(marker);
+  pinMap[a.id]={marker,data:a};
+  updateCounter();
+}
+
+function removePin(id){
+  if(!pinMap[id]) return;
+  cluster.removeLayer(pinMap[id].marker);
+  delete pinMap[id];
+  updateCounter();
+  map.closePopup();
+}
+
+function makePopup(a){
+  return `<div>
+    <div class="pop-h4">${a.emoji} ${a.text}</div>
+    <div class="pop-meta">📂 ${a.cat.toUpperCase()} · 🕒 ${timeAgo(a.ts)}</div>
+    <div class="pop-acts">
+      <button class="vote-btn" onclick="vote('${a.id}',this)">👍 <span class="vc">${a.votes}</span></button>
+      <button class="flag-btn" onclick="flag('${a.id}',this)">🚩 ${a.flags}</button>
+      <button class="share-btn" onclick="sharePin(${a.lat},${a.lng})">🔗 Share</button>
+    </div>
+  </div>`;
+}
+
+async function vote(id,btn){
+  const entry=pinMap[id]; if(!entry) return;
+  const newVotes=entry.data.votes+1;
+  const {error}=await sb.from('annotations').update({votes:newVotes}).eq('id',id);
+  if(!error){
+    btn.querySelector('.vc').textContent=newVotes;
+    entry.data.votes=newVotes;
+    if(newVotes>=5){const el=entry.marker.getElement();if(el)el.classList.add('gold-glow');}
+    bumpScore(2);
+  }
+}
+
+async function flag(id,btn){
+  const entry=pinMap[id]; if(!entry) return;
+  const newFlags=entry.data.flags+1;
+  if(newFlags>=3){
+    await sb.from('annotations').delete().eq('id',id);
+    toast('🗑️ Removed by community!');
+  } else {
+    await sb.from('annotations').update({flags:newFlags}).eq('id',id);
+    btn.textContent='🚩 '+newFlags;
+    entry.data.flags=newFlags;
+    toast('🚩 Flagged ('+newFlags+'/3)');
+  }
+}
+
+function sharePin(lat,lng){
+  const url=`${location.origin}${location.pathname}?lat=${lat.toFixed(4)}&lng=${lng.toFixed(4)}&zoom=12`;
+  navigator.clipboard.writeText(url).then(()=>toast('🔗 Link copied!')).catch(()=>toast(url));
+}
+
+// ══════════════════════════════════════════════════
+//  SUPABASE: LOAD ALL + REALTIME
+// ══════════════════════════════════════════════════
+async function loadAll(){
+  setLoadStatus('Fetching tags from database...');
+  const {data,error}=await sb.from('annotations').select('*').order('ts',{ascending:true});
+  if(error){
+    setLoadStatus('⚠️ Failed to load: '+error.message);
+    setOffline(); return;
+  }
+  (data||[]).forEach(a=>renderPin(a,false));
+  setLoadStatus('Loaded '+( (data||[]).length)+' tags!');
+  setTimeout(hideLoading,600);
+}
+
+function subscribeRealtime(){
+  sb.channel('annotations-channel')
+    .on('postgres_changes',{event:'INSERT',schema:'public',table:'annotations'},payload=>{
+      const a=payload.new;
+      renderPin(a,true);
+      addActivityRaw(`Someone just tagged "${a.text}" ${a.emoji}`);
+    })
+    .on('postgres_changes',{event:'UPDATE',schema:'public',table:'annotations'},payload=>{
+      const a=payload.new;
+      if(pinMap[a.id]){
+        pinMap[a.id].data=a;
+        // refresh popup if open
+        const pop=pinMap[a.id].marker.getPopup();
+        if(pop&&pop.isOpen()) pop.setContent(makePopup(a));
+      }
+    })
+    .on('postgres_changes',{event:'DELETE',schema:'public',table:'annotations'},payload=>{
+      removePin(payload.old.id);
+    })
+    .subscribe(status=>{
+      if(status==='SUBSCRIBED') setOnline();
+      else if(status==='CLOSED'||status==='CHANNEL_ERROR') setOffline();
+    });
+}
+
+function setOnline(){
+  const b=document.getElementById('online-badge');
+  b.className='';
+  document.getElementById('online-text').textContent='LIVE — Real-time sync ON';
+}
+function setOffline(){
+  const b=document.getElementById('online-badge');
+  b.className='offline';
+  document.getElementById('online-text').textContent='OFFLINE';
+}
+function setLoadStatus(msg){document.getElementById('load-status').textContent=msg;}
+function hideLoading(){document.getElementById('loading').style.display='none';}
+
+// ══════════════════════════════════════════════════
+//  POLYGON DRAWING (local only — no backend needed)
+// ══════════════════════════════════════════════════
+function addDrawPt(ll){
+  drawPts.push(ll);
+  if(!drawing){drawing=true;drawLine=L.polyline([ll],{color:selColor,weight:3,dashArray:'6,4'}).addTo(map);}
+  else drawLine.addLatLng(ll);
+  const dot=L.circleMarker(ll,{radius:5,color:'#000',fillColor:selColor,fillOpacity:1,weight:2}).addTo(map);
+  drawDots.push(dot);
+  if(drawPts.length>=3)toast('Double-click to close the area!');
+}
+function finishDrawing(save){
+  if(!drawing)return; drawing=false;
+  if(drawLine){map.removeLayer(drawLine);drawLine=null;}
+  drawDots.forEach(m=>map.removeLayer(m)); drawDots=[];
+  if(save&&drawPts.length>=3){
+    const label=prompt('Name this area:')||'Unnamed Zone';
+    const poly=L.polygon(drawPts,{color:'#000',weight:3,fillColor:selColor,fillOpacity:.35}).addTo(map);
+    poly.bindTooltip(`<b>${label}</b>`,{permanent:true,direction:'center'});
+    toast('Area drawn! 🗺️ (visible to you this session)');
+    bumpScore(10);
+  }
+  drawPts=[];
+}
+
+// ══════════════════════════════════════════════════
+//  HEATMAP
+// ══════════════════════════════════════════════════
+function toggleHeat(){
+  heatOn=!heatOn; const btn=document.getElementById('heat-btn');
+  if(heatOn){
+    const pts=Object.values(pinMap).map(e=>[e.data.lat,e.data.lng,0.8]);
+    heatLyr=L.heatLayer(pts,{radius:40,blur:25,maxZoom:10,gradient:{0.4:'#00F5D4',0.65:'#FFE135',1:'#FF2D55'}}).addTo(map);
+    btn.textContent='🔥 Heatmap ON'; btn.classList.add('on');
+  } else {
+    if(heatLyr){map.removeLayer(heatLyr);heatLyr=null;}
+    btn.textContent='🔥 Heatmap OFF'; btn.classList.remove('on');
+  }
+}
+
+// ══════════════════════════════════════════════════
+//  FILTER
+// ══════════════════════════════════════════════════
+function toggleFilter(row){
+  const cat=row.dataset.cat;
+  hiddenCats.has(cat)?hiddenCats.delete(cat):hiddenCats.add(cat);
+  row.classList.toggle('off');
+  // rebuild visible markers
+  cluster.clearLayers();
+  Object.keys(pinMap).forEach(id=>delete pinMap[id]);
+  // re-fetch and re-render (use cached data if possible)
+  sb.from('annotations').select('*').then(({data})=>{
+    (data||[]).forEach(a=>renderPin(a,false));
+  });
+}
+
+// ══════════════════════════════════════════════════
+//  SEARCH
+// ══════════════════════════════════════════════════
+async function doSearch(){
+  const q=document.getElementById('search-input').value.trim(); if(!q)return;
+  try{
+    const r=await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=1`);
+    const d=await r.json();
+    if(d&&d[0]){map.flyTo([d[0].lat,d[0].lon],12,{duration:1.5});toast(`✈️ Flying to ${d[0].display_name.split(',')[0]}!`);}
+    else toast('🤷 Place not found.');
+  }catch(e){toast('🔌 Search offline.');}
+}
+
+// ══════════════════════════════════════════════════
+//  ACTIVITY FEED
+// ══════════════════════════════════════════════════
+function addActivityRaw(msg){
+  if(!feedOpen)return;
+  const list=document.getElementById('activity-list');
+  const d=document.createElement('div');
+  d.className='act-item'; d.textContent=msg+' · just now';
+  list.prepend(d);
+  while(list.children.length>4) list.removeChild(list.lastChild);
+  setTimeout(()=>d.style.opacity='0.35',10000);
+}
+function toggleFeed(){
+  feedOpen=!feedOpen;
+  document.getElementById('activity-list').style.display=feedOpen?'flex':'none';
+  document.getElementById('activity-toggle').textContent=feedOpen?'▼':'▲';
+}
+
+// ══════════════════════════════════════════════════
+//  LEADERBOARD
+// ══════════════════════════════════════════════════
+async function openLeaderboard(){
+  showOverlay('leaderboard');
+  document.getElementById('lb-body').innerHTML='<p style="padding:10px;font-size:11px;color:#aaa">Loading...</p>';
+  const {data}=await sb.from('annotations').select('*').order('votes',{ascending:false}).limit(10);
+  const medals=['🥇','🥈','🥉','4️⃣','5️⃣','6️⃣','7️⃣','8️⃣','9️⃣','🔟'];
+  let html=(data&&data.length)?'':'<p style="padding:12px;font-size:12px">No tags yet — be the first!</p>';
+  (data||[]).forEach((a,i)=>{
+    html+=`<div class="lb-row"><span class="lb-rank">${medals[i]}</span><span class="lb-text">${a.emoji} ${a.text}</span><span class="lb-votes">👍 ${a.votes}</span></div>`;
+  });
+  document.getElementById('lb-body').innerHTML=html;
+}
+
+// ══════════════════════════════════════════════════
+//  GEO TRIVIA
+// ══════════════════════════════════════════════════
+const TRIVIA=[
+  {q:'Which country has the most time zones?',opts:['Russia','France','USA','China'],a:1,loc:[46.2,2.2],z:5},
+  {q:'What is the longest river in the world?',opts:['Amazon','Congo','Nile','Yangtze'],a:2,loc:[26,32],z:4},
+  {q:'Which city sits on two continents?',opts:['Cairo','Istanbul','Athens','Algiers'],a:1,loc:[41,29],z:10},
+  {q:'Smallest country by area?',opts:['Monaco','San Marino','Vatican City','Liechtenstein'],a:2,loc:[41.9,12.45],z:14},
+  {q:'Which country has the most natural lakes?',opts:['USA','Finland','Canada','Russia'],a:2,loc:[60,-95],z:4},
+  {q:'Highest capital city in the world?',opts:['Quito','La Paz','Kathmandu','Bogotá'],a:1,loc:[-16.5,-68.15],z:11},
+  {q:'Largest desert in the world?',opts:['Sahara','Arabian','Antarctic','Gobi'],a:2,loc:[-80,0],z:3},
+  {q:'Deepest ocean?',opts:['Atlantic','Indian','Arctic','Pacific'],a:3,loc:[0,-150],z:3},
+  {q:'Which country administers Greenland?',opts:['Iceland','Norway','Denmark','USA'],a:2,loc:[72,-42],z:4},
+  {q:'Mount Everest sits on which border?',opts:['India-China','Nepal-China','Nepal-India','Bhutan-China'],a:1,loc:[27.98,86.92],z:10},
+];
+let curQ=-1,trivScore=0;
+function openTrivia(){trivScore=0;nextTrivia();showOverlay('trivia-panel');}
+function nextTrivia(){
+  curQ=(curQ+1)%TRIVIA.length;
+  const q=TRIVIA[curQ];
+  document.getElementById('trivia-q').textContent=q.q;
+  document.getElementById('trivia-result').textContent='';
+  document.getElementById('trivia-pts').textContent=trivScore;
+  const el=document.getElementById('trivia-opts');el.innerHTML='';
+  ['🅐 ','🅑 ','🅒 ','🅓 '].forEach((ltr,i)=>{
+    const b=document.createElement('button');b.className='tri-opt';
+    b.textContent=ltr+q.opts[i];b.onclick=()=>answerTrivia(i,b,q);el.appendChild(b);
+  });
+}
+function answerTrivia(i,btn,q){
+  document.querySelectorAll('.tri-opt').forEach(b=>b.disabled=true);
+  if(i===q.a){
+    btn.classList.add('correct');document.getElementById('trivia-result').textContent='✅ Correct! +10 pts';
+    trivScore+=10;bumpScore(10);map.flyTo(q.loc,q.z,{duration:1.2});setTimeout(nextTrivia,1800);
+  } else {
+    btn.classList.add('wrong');document.querySelectorAll('.tri-opt')[q.a].classList.add('correct');
+    document.getElementById('trivia-result').textContent='❌ Wrong! Answer: '+q.opts[q.a];
+    map.flyTo(q.loc,q.z,{duration:1.2});setTimeout(nextTrivia,2200);
+  }
+  document.getElementById('trivia-pts').textContent=trivScore;
+}
+
+// ══════════════════════════════════════════════════
+//  MYSTERY TELEPORT
+// ══════════════════════════════════════════════════
+const PLACES=[
+  {name:'Machu Picchu 🏔️',loc:[-13.16,-72.54],z:14},{name:'Great Wall 🐉',loc:[40.43,116.57],z:14},
+  {name:'Sahara Desert ☀️',loc:[23.4,25.6],z:6},{name:'Amazon 🌿',loc:[-3.4,-60],z:7},
+  {name:'Antarctica 🧊',loc:[-72,0],z:4},{name:'Bermuda Triangle ⚠️',loc:[27,-70],z:7},
+  {name:'Easter Island 🗿',loc:[-27.1,-109.4],z:11},{name:'Gobi Desert 🐪',loc:[42.5,104],z:6},
+  {name:'Patagonia 🌬️',loc:[-51,-73],z:7},{name:'Maldives 🏝️',loc:[3.2,73.2],z:10},
+  {name:'Svalbard 🐻‍❄️',loc:[78,20],z:7},{name:'Socotra 🌱',loc:[12.5,54],z:10},
+];
+function mysteryTeleport(){
+  const p=PLACES[Math.floor(Math.random()*PLACES.length)];
+  const fl=document.getElementById('tflash');
+  fl.style.opacity='1';fl.style.pointerEvents='all';
+  setTimeout(()=>{
+    map.flyTo(p.loc,p.z,{duration:1.5});
+    fl.style.opacity='0';fl.style.pointerEvents='none';
+    toast('🎲 Teleported to '+p.name+'!');
+    addActivityRaw('Someone teleported to '+p.name);
+  },280);
+}
+
+// ══════════════════════════════════════════════════
+//  MOOD POLL
+// ══════════════════════════════════════════════════
+const moodVotes={'🔥 Pure Chaos':47,'😴 Sleepy Sunday':23,'🎉 Party Mode':31,'🤔 Existential Dread':58,'🌈 Oddly Optimistic':19};
+function openMoodPoll(){showOverlay('mood-poll');}
+function voteMood(btn,choice){
+  moodVotes[choice]=(moodVotes[choice]||0)+1;
+  const total=Object.values(moodVotes).reduce((a,b)=>a+b,0);
+  let html='<span style="font-size:10px;display:block;margin-bottom:4px;color:#555">RESULTS:</span>';
+  Object.entries(moodVotes).sort((a,b)=>b[1]-a[1]).forEach(([k,v])=>{
+    const pct=Math.round(v/total*100);
+    const bar='█'.repeat(Math.max(1,Math.round(pct/6)));
+    html+=`<div style="font-size:10px;font-family:'Space Mono'">${k}: <span style="color:#FF6B35">${bar}</span> ${pct}%</div>`;
+  });
+  document.getElementById('poll-result').innerHTML=html;
+  document.querySelectorAll('.mood-opt').forEach(b=>{b.disabled=true;b.style.opacity='0.5';});
+  btn.style.opacity='1';btn.style.background='var(--yel)';btn.style.color='#000';
+  bumpScore(3);toast('📊 Vibe recorded!');
+}
+
+// ══════════════════════════════════════════════════
+//  SCORE
+// ══════════════════════════════════════════════════
+function bumpScore(n){score+=n;document.getElementById('score-badge').textContent=`🏆 Leaderboard · ${score} pts`;}
+
+// ══════════════════════════════════════════════════
+//  OVERLAY
+// ══════════════════════════════════════════════════
+let activeOv=null;
+function showOverlay(id){closeOverlay();document.getElementById(id).style.display='block';document.getElementById('ovbg').style.display='block';activeOv=id;}
+function closeOverlay(){if(activeOv)document.getElementById(activeOv).style.display='none';document.getElementById('ovbg').style.display='none';activeOv=null;}
+document.getElementById('ovbg').onclick=closeOverlay;
+
+// ══════════════════════════════════════════════════
+//  COUNTER
+// ══════════════════════════════════════════════════
+function updateCounter(){document.getElementById('pin-count').textContent=Object.keys(pinMap).length;}
+
+// ══════════════════════════════════════════════════
+//  RATE LIMIT
+// ══════════════════════════════════════════════════
+function checkRate(){const now=Date.now();rateQ=rateQ.filter(t=>now-t<60000);if(rateQ.length>=5)return false;rateQ.push(now);return true;}
+
+// ══════════════════════════════════════════════════
+//  TOAST
+// ══════════════════════════════════════════════════
+function toast(msg){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2800);}
+
+// ══════════════════════════════════════════════════
+//  UTILS
+// ══════════════════════════════════════════════════
+function uid(){return Math.random().toString(36).substr(2,9)+Date.now().toString(36);}
+function timeAgo(ts){
+  const s=Math.floor((Date.now()-ts)/1000);
+  if(s<60)return s+'s ago';if(s<3600)return Math.floor(s/60)+'m ago';
+  if(s<86400)return Math.floor(s/3600)+'h ago';return Math.floor(s/86400)+'d ago';
+}
+function isBanned(t){return BANNED.some(w=>t.toLowerCase().includes(w));}
+function contrast(hex){
+  const r=parseInt(hex.slice(1,3),16),g=parseInt(hex.slice(3,5),16),b=parseInt(hex.slice(5,7),16);
+  return(r*.299+g*.587+b*.114)>150?'#000':'#fff';
+}
+
+// ══════════════════════════════════════════════════
+//  KEYBOARD
+// ══════════════════════════════════════════════════
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){cancelDrop();closeOverlay();}
+  if(e.key==='Enter'&&document.getElementById('drop-form').style.display==='block'){
+    if(document.activeElement===document.getElementById('form-text'))submitDrop();
+  }
+});
+
+// ══════════════════════════════════════════════════
+//  BOOT
+// ══════════════════════════════════════════════════
+setMode('browse');
+(async()=>{
+  await loadAll();
+  subscribeRealtime();
+  // URL param fly-to
+  const p=new URLSearchParams(location.search);
+  if(p.get('lat')&&p.get('lng')) map.flyTo([+p.get('lat'),+p.get('lng')],+(p.get('zoom')||12));
+})();
+</script>
+</body>
+</html>
